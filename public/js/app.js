@@ -15,6 +15,12 @@ const CATEGORIES = [
         unwanted: /settlement|community|neighborhood|city$|town|station|fire|school|former|census|district|hospital|building|cemetery|company|stadium|theme|amusement|office|mall|parkway|estate/i,
     },
     {
+        label: "Views",
+        search: "intitle:/(Overlook|Lookout|Viewpoint|Vista|View|Observatory|Observation|Pier|Bridge|Point|Peak|Mount|Hill|Light|Lighthouse|Summit|Mesa|Rock|Cliff)/ -intitle:street -intitle:avenue -intitle:railroad",
+        wanted: /overlook|lookout|viewpoint|vista|observat|\bpier\b|bridge|lighthouse|summit|peak|mountain|\bhill\b|scenic|headland|promontory|\bcliff|\bmesa\b|landform|rock formation|state park/i,
+        unwanted: /settlement|community|neighborhood|city$|town|station|school|former|census|district|hospital|cemetery|company|building|skyscraper|residential|demolished|proposed|unbuilt|future|cancell?ed|railroad|railway|rail bridge|highway bridge|footbridge|shopping|film|program|project|funded|battle|range|\btv\b/i,
+    },
+    {
         label: "Famous food",
         search: `restaurant OR diner OR bakery OR cafe -insource:"Defunct restaurants"`,
         wanted: /restaurant|caf[eé]|coffee|diner|bakery|eatery|pizz|ice cream|delicatessen|food (hall|stand)/i,
@@ -25,6 +31,12 @@ const CATEGORIES = [
         search: "landmark OR museum OR monument OR observatory",
         wanted: /landmark|museum|monument|observatory|zoo|aquarium|bridge|lighthouse|mission|castle|memorial|attraction|historic/i,
         unwanted: /former|settlement|community|neighborhood|closed|demolished|defunct/i,
+    },
+    {
+        label: "Quirky",
+        search: `"roadside attraction" OR "roadside attractions" OR "novelty architecture" OR "folk art" OR "outsider art" OR mural OR "public art" OR "world's largest" OR "Route 66" OR kitsch OR quirky OR eccentric`,
+        wanted: /roadside|novelty|folk art|outsider|visionary|mural|sculpture|statue|public art|installation|oddit|curiosit|puppet|marionette|mystery|tourist attraction|art environment|wax|programmatic|fiberglass|neon|street art|\bsign\b|motel|trading post|dinosaur|giant|castle|totem/i,
+        unwanted: /settlement|community|neighborhood|former|demolished|defunct|closed|artist|sculptor|company|district|school|church|removed|destroyed|statue of|bust\b|bronze|equestrian|chain|series|stadium/i,
     },
 ];
 
@@ -41,7 +53,12 @@ let planning = null;
 let dragging = null;
 
 let ideas = [];
+
+// The rest of the category's places near the drive, for Show more
+let unseen = [];
+let loadingMore = 0;
 let foundPlaces = new Map();
+let searchedSpots = new Map();
 let category = null;
 let bearing = Math.random() * 360;
 let busy = false;
@@ -90,7 +107,7 @@ const getJson = async (url, options = {}) =>
     {
         throw new Error(errorWithFetch.name == "TimeoutError" ? BUSY : "Can't reach the map service. Check your connection and try again.");
     }
-    if (response.status == 429) throw new Error(BUSY);
+    if (response.status == 429) throw Object.assign(new Error(BUSY), {retryAfter: Number(response.headers.get("Retry-After"))});
 
     // OSRM explains a missing road in the body of a 400
     const body = await response.json().catch(() => null);
@@ -222,30 +239,68 @@ const placesNear = async (chosen, point, radius) =>
         .map(page => (
         {
             name: page.title.replace(/ \(.*\)$/, ""),
+            title: page.title,
+            detail: page.description,
             lat: page.coordinates[0].lat,
             lon: page.coordinates[0].lon,
             rank: page.index,
         }));
 }
 
-// Wikipedia only allows a few searches a minute, so it's a few wide ones.
+// Wikipedia allows about 10 searches a minute, so it's a few wide ones, and each spot is only searched once.
 // shortcut: 6 spots at most, so routes over about 700 km have gaps between them. Add spots if long trips matter.
 const findPlaces = async (chosen, route) =>
 {
+    const spots = searchedSpots;
     const spacing = Math.max(20000, route.distance / 5);
-    const radius = Math.min(75, Math.ceil((spacing / 2 + maxDetour(route)) / 1000));
-    const searches = await Promise.allSettled(sampleLine(route.line, spacing).map(point => placesNear(chosen, point, radius)));
-    const worked = searches.filter(search => search.status == "fulfilled");
-    if (!worked.length) throw searches[0].reason;
+    const radius = Math.min(75, Math.ceil(Math.hypot(spacing / 2, farDetour(route)) / 1000));
+    const searches = await Promise.allSettled(sampleLine(route.line, spacing).map(async point =>
+    {
+        const spot = [chosen.label, point.lat, point.lon].join();
+        if (!spots.has(spot)) spots.set(spot, await placesNear(chosen, point, radius));
+        return spots.get(spot);
+    }));
+    const problems = searches.filter(search => search.status == "rejected").map(search => search.reason);
+
+    // Seconds until Wikipedia takes the refused ones, 0 if waiting won't help
+    const wait = problems.length && problems.every(problem => problem.retryAfter) ? Math.max(...problems.map(problem => problem.retryAfter)) : 0;
+    if (problems.length == searches.length && !wait) throw problems[0];
 
     // Neighboring spots find the same places
-    const places = [...new Map(worked.flatMap(search => search.value).map(place => [place.name, place])).values()];
-    return {places, isComplete: worked.length == searches.length};
+    const places = [...new Map(searches.flatMap(search => search.value ?? []).map(place => [place.name, place])).values()];
+    return {places, wait, isComplete: !problems.length};
+}
+
+// A photo and a short intro for each place, kept so switching categories doesn't ask again
+const knownArticles = new Map();
+const withArticles = async places =>
+{
+    const missing = places.map(place => place.title).filter(title => !knownArticles.has(title));
+    if (missing.length) try
+    {
+        const body = await getJson(WIKIPEDIA_URL + new URLSearchParams(
+        {
+            action: "query", format: "json", formatversion: 2, origin: "*", titles: missing.join("|"),
+            prop: "extracts|pageimages", exintro: 1, explaintext: 1, exsentences: 2, exlimit: 20, piprop: "thumbnail", pithumbsize: 480, pilimit: 20,
+        }), {signal: AbortSignal.timeout(6000)});
+
+        // Brackets hold pronunciations, which arrive half empty
+        for (const page of body.query?.pages ?? []) knownArticles.set(page.title, {about: page.extract?.replace(/\s*\([^()]*\)/g, ""), photo: page.thumbnail?.source});
+    }
+    catch (errorWithArticles)
+    {
+        // The places are still worth showing without them
+        console.error(errorWithArticles);
+    }
+    return places.map(place => ({...place, ...knownArticles.get(place.title)}));
 }
 
 /* ---------- Map ---------- */
 
-const map = new maplibregl.Map({container: "map", style: STYLE_URL, center: [-98, 39], zoom: 3});
+const map = new maplibregl.Map({container: "map", style: STYLE_URL, center: [-98, 39], zoom: 3, attributionControl: {compact: true}});
+
+// OpenStreetMap's license needs a credit on the map, so it folds into the (i) button instead of going away
+map.once("movestart", () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"));
 // Not "load", which also waits for every tile, so a slow tile would hold back the route
 const mapReady = new Promise(resolve => map.once("style.load", resolve));
 let pins = [];
@@ -286,8 +341,40 @@ const isEnd = i => i == 0 || i == currentPoints().length - 1;
 
 const addedStop = place => currentPoints().find((point, i) => !isEnd(i) && isSameSpot(point, place));
 
+// Points at one suggestion in both places: its dot, with a card saying what it is, and its row in the list
+let card = null;
+let pointedAt = null;
+const pointAt = (idea, hint = "") =>
+{
+    card?.remove();
+    for (const element of [pointedAt?.pin, pointedAt?.row]) element?.classList.remove("active");
+    pointedAt = idea;
+    if (!idea) return;
+    for (const element of [idea.pin, idea.row]) element?.classList.add("active");
+
+    const content = make("div", {},
+        make("strong", {textContent: idea.name}),
+        make("small", {textContent: [detourText(idea.added), idea.detail].filter(Boolean).join(", ")}));
+    if (idea.photo) content.prepend(make("img", {src: idea.photo, alt: ""}));
+    if (idea.about) content.append(make("p", {textContent: idea.about}), make("small", {textContent: "From Wikipedia"}));
+    if (hint) content.append(make("small", {textContent: hint}));
+    card = new maplibregl.Popup({className: "card", closeButton: false, closeOnClick: false, focusAfterOpen: false, maxWidth: "16rem", offset: 16, padding: {top: 8, left: 8, bottom: 28, right: 8 + coveredWidth()}})
+        .setLngLat([idea.lon, idea.lat]).setDOMContent(content).addTo(map);
+}
+map.on("click", () => pointAt(null));
+
+// A finger can't hover, so its first tap on a dot shows the card and the second adds the place
+const pointWithMouse = (element, idea) =>
+{
+    element.addEventListener("pointerenter", event => event.pointerType == "mouse" && pointAt(idea));
+    element.addEventListener("pointerleave", event => event.pointerType == "mouse" && pointAt(null));
+}
+
+const showRow = idea => idea.row?.scrollIntoView({block: "nearest"});
+
 const drawPins = () =>
 {
+    pointAt(null);
     pins.forEach(pin => pin.remove());
     const addPin = (point, element) => new maplibregl.Marker({element}).setLngLat([point.lon, point.lat]).addTo(map);
     const suggested = $("adding").hidden ? [] : ideas.filter(idea => !addedStop(idea) && idea.added !== null);
@@ -295,10 +382,33 @@ const drawPins = () =>
         ...suggested.map(idea =>
         {
             // The list has the same buttons for the keyboard
-            idea.pin = make("button", {type: "button", className: "pin idea", title: "Add " + idea.name, tabIndex: -1, onclick: () => toggleStop(idea)});
+            idea.pin = make("button", {type: "button", className: "pin idea", ariaLabel: "Add " + idea.name, tabIndex: -1, onclick: event =>
+            {
+                // The map would take this as a click beside the card
+                event.stopPropagation();
+                if (event.pointerType != "touch" || pointedAt == idea) return toggleStop(idea);
+                pointAt(idea, "Tap the dot again to add it");
+                showRow(idea);
+            }});
+            idea.pin.addEventListener("pointerenter", event => event.pointerType == "mouse" && showRow(idea));
+
+            // The map would take the second tap as a double tap to zoom
+            idea.pin.addEventListener("touchstart", event => event.stopPropagation(), {passive: true});
+            pointWithMouse(idea.pin, idea);
             return addPin(idea, idea.pin);
         }),
-        ...currentPoints().map((point, i) => addPin(point, make("div", {className: isEnd(i) ? "pin" : "pin stop", title: point.name, textContent: isEnd(i) ? "" : i}))),
+        ...currentPoints().map((point, i) =>
+        {
+            const pin = make("div", {className: isEnd(i) ? "pin" : "pin stop", textContent: isEnd(i) ? "" : i});
+            const idea = $("adding").hidden || isEnd(i) ? null : ideas.find(place => isSameSpot(place, point));
+            if (idea)
+            {
+                idea.pin = pin;
+                pointWithMouse(pin, idea);
+            }
+            else pin.title = point.name;
+            return addPin(point, pin);
+        }),
     ];
 }
 
@@ -307,6 +417,24 @@ const coveredWidth = () =>
 {
     const {left} = document.querySelector(".panel").getBoundingClientRect();
     return left > 0 ? innerWidth - left : 0;
+}
+
+// Starts and stops gently. The map skips the animation by itself when reduced motion is on.
+const glide = t => (1 - Math.cos(Math.PI * t)) / 2;
+
+// Search results can be anywhere in the world, so only a category's dots have to fit
+const fitMap = () =>
+{
+    const bounds = new maplibregl.LngLatBounds();
+    drive.line.forEach(point => bounds.extend(point));
+    if (!$("adding").hidden && !$("stop").value) ideas.forEach(idea => bounds.extend([idea.lon, idea.lat]));
+    map.fitBounds(bounds, {padding: {top: 40, left: 40, right: 40 + coveredWidth(), bottom: 88}, easing: glide});
+}
+
+const isInView = place =>
+{
+    const {x, y} = map.project([place.lon, place.lat]);
+    return x > 0 && y > 0 && x < map.getContainer().clientWidth - coveredWidth() && y < map.getContainer().clientHeight;
 }
 
 const drawLine = async () =>
@@ -324,9 +452,7 @@ const drawLine = async () =>
         map.addLayer({id: "drive", type: "line", source: "drive", layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": "#e3127d", "line-width": 5}});
     }
     map.setPaintProperty("drive", "line-opacity", 1);
-    const bounds = new maplibregl.LngLatBounds();
-    drive.line.forEach(point => bounds.extend(point));
-    map.fitBounds(bounds, {padding: {top: 40, left: 40, right: 40 + coveredWidth(), bottom: 88}, animate: !matchMedia("(prefers-reduced-motion: reduce)").matches});
+    fitMap();
 }
 
 /* ---------- Page ---------- */
@@ -535,25 +661,35 @@ const toggleStop = place =>
 
 const detourText = seconds => seconds === undefined ? "" : seconds === null ? "No road" : seconds < 30 ? "On the way" : "+" + timeText(seconds);
 
+const SUGGESTION_COUNT = 8;
+
 const showIdeas = () =>
 {
     const full = currentPoints().length - 2 >= MAX_STOPS;
-    replaceRows($("suggestions"), ideas.map(idea =>
+    const rows = ideas.map(idea =>
     {
         const isAdded = Boolean(addedStop(idea));
         const button = make("button", {type: "button", disabled: !isAdded && (full || idea.added === null), onclick: () => toggleStop(idea)},
-            make("span", {className: "name", textContent: idea.name}, make("small", {textContent: idea.detail ? " " + idea.detail : ""})),
+            make("span", {className: "name", textContent: idea.name}, make("small", {textContent: idea.detail ?? ""})),
             make("span", {className: "distance", textContent: isAdded ? "Added" : detourText(idea.added)}),
             make("span", {className: "check", textContent: isAdded ? "✓" : "+", ariaHidden: "true"}));
         button.setAttribute("aria-pressed", isAdded);
 
-        // Point out its dot on the map
-        for (const [event, isOn] of [["pointerenter", true], ["pointerleave", false], ["focus", true], ["blur", false]])
-        {
-            button.addEventListener(event, () => idea.pin?.classList.toggle("active", isOn));
-        }
-        return make("li", {}, button);
-    }));
+        pointWithMouse(button, idea);
+        button.addEventListener("focus", () => button.matches(":focus-visible") && pointAt(idea));
+        button.addEventListener("blur", () => pointAt(null));
+        return idea.row = make("li", {}, button);
+    });
+
+    // The routing server times at most 100 points at once
+    const isLoading = loadingMore == lookup;
+    if ((unseen.length || isLoading) && ideas.length <= 80)
+    {
+        const more = make("button", {type: "button", className: "more", onclick: showMore}, make("span", {className: isLoading ? "blank" : "", textContent: "Show more"}));
+        if (isLoading) more.setAttribute("aria-busy", "true");
+        rows.push(make("li", {}, more));
+    }
+    replaceRows($("suggestions"), rows);
 }
 
 // The newest search or category wins, whatever order the answers come back in
@@ -562,6 +698,7 @@ const showPlaces = async (getPlaces, emptyText, isSearch = false) =>
 {
     const id = ++lookup;
     ideas = [];
+    unseen = [];
     drawPins();
     $("suggestions").setAttribute("aria-busy", "true");
     $("suggestions").replaceChildren(...Array.from({length: 5}, () => make("li", {}, make("span", {className: "blank"}))));
@@ -587,6 +724,7 @@ const showPlaces = async (getPlaces, emptyText, isSearch = false) =>
     $("suggestions").removeAttribute("aria-busy");
     showIdeas();
     drawPins();
+    if (!isSearch && !places.every(isInView)) fitMap();
     say(problem?.message ?? (places.length ? "" : emptyText), problem ? "error" : "");
 }
 
@@ -597,30 +735,111 @@ const refreshDetours = async () =>
     const id = lookup;
     const places = await withDetours(ideas);
     if (id != lookup || pending) return;
-    ideas = places;
+
+    // Show more may have added some meanwhile
+    ideas = [...places, ...ideas.slice(places.length)];
     showIdeas();
     drawPins();
 }
 
-const showCategory = chosen =>
+// Added below the others, so the rows already on screen stay put
+const addIdeas = async picks =>
+{
+    const id = lookup;
+    const names = new Set(picks.map(place => place.name));
+    unseen = picks.length ? unseen.filter(place => !names.has(place.name)) : [];
+    const places = await withDetours(await withArticles(picks));
+    if (id != lookup) return;
+    ideas = [...ideas, ...places];
+    showIdeas();
+    drawPins();
+    if (!$("adding").hidden && !places.every(isInView)) fitMap();
+
+    // The drive may have changed while these were timed
+    if (places.some(place => place.timedFor && place.timedFor != currentPoints())) refreshDetours();
+}
+
+const showMore = async () =>
+{
+    if (loadingMore == lookup) return;
+    const id = loadingMore = lookup;
+    const adding = addIdeas(pickSuggestions(unseen, drive, SUGGESTION_COUNT));
+    showIdeas();
+    say("Looking for more places…", "sr-only");
+    await adding;
+    if (id != lookup) return;
+    loadingMore = 0;
+    showIdeas();
+    say("");
+}
+
+// Kept until the next plan, to go easy on the free servers
+const searchCategory = (chosen, route) =>
+{
+    const found = foundPlaces;
+    if (!found.has(chosen))
+    {
+        const search = findPlaces(chosen, route);
+        found.set(chosen, search);
+        search.then(({isComplete}) => isComplete || found.delete(chosen), () => found.delete(chosen));
+    }
+    return found.get(chosen);
+}
+
+// Searches the parts of the route Wikipedia refused, once it allows more
+const fillGaps = async (chosen, route, search) =>
+{
+    const id = lookup;
+    const tell = (...message) => $("adding").hidden || say(...message);
+    const known = new Set(search.places.map(place => place.name));
+    while (search.wait)
+    {
+        tell(`Searching the rest of the route in ${search.wait} seconds…`);
+        await new Promise(resolve => setTimeout(resolve, search.wait * 1000 + 500));
+        if (id != lookup) return;
+        search = await searchCategory(chosen, route).catch(() => ({places: [], wait: 0, isComplete: false}));
+        if (id != lookup) return;
+
+        const fresh = search.places.filter(place => !known.has(place.name));
+        const added = pickSuggestions(fresh, drive, fresh.length);
+        fresh.forEach(place => known.add(place.name));
+        unseen = [...unseen, ...added];
+        if (added.length) await addIdeas(pickSuggestions(added, drive, SUGGESTION_COUNT));
+        if (id != lookup) return;
+    }
+    if (!search.isComplete) tell("Part of the route couldn't be searched. Choose the category again to retry.", "error");
+    else tell(ideas.length ? "" : nothingUnder(chosen));
+}
+
+const nothingUnder = chosen => `Nothing under "${chosen.label}" near this drive. Try another kind, or search for a place.`;
+
+const showCategory = async chosen =>
 {
     category = chosen;
     $("stop").value = "";
-    for (const button of $("categories").children) button.setAttribute("aria-pressed", button.textContent == chosen.label);
-
-    // Kept until the next plan, to go easy on the free servers
-    const found = foundPlaces;
-    return showPlaces(async () =>
+    for (const button of $("categories").children)
     {
-        if (!found.has(chosen))
-        {
-            const search = findPlaces(chosen, drive);
-            found.set(chosen, search);
-            search.then(({isComplete}) => isComplete || found.delete(chosen), () => found.delete(chosen));
-        }
-        const {places} = await found.get(chosen);
-        return pickSuggestions(places, drive, 8);
-    }, `Nothing under "${chosen.label}" near this drive. Try another kind, or search for a place.`);
+        const isChosen = button.textContent == chosen.label;
+        button.setAttribute("aria-pressed", isChosen);
+
+        // One that was half off the edge comes fully into view
+        if (isChosen) button.scrollIntoView({block: "nearest", inline: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
+    }
+
+    const route = drive;
+    let search;
+    const showing = showPlaces(async () =>
+    {
+        const id = lookup;
+        search = await searchCategory(chosen, route);
+        const picks = pickSuggestions(search.places, drive, SUGGESTION_COUNT);
+        const names = new Set(picks.map(place => place.name));
+        if (id == lookup) unseen = pickSuggestions(search.places, drive, search.places.length).filter(place => !names.has(place.name));
+        return withArticles(picks);
+    }, nothingUnder(chosen));
+    const id = lookup;
+    await showing;
+    if (id == lookup && search && !search.isComplete) fillGaps(chosen, route, search);
 }
 
 // Runs one job at a time, with the buttons off so a second tap can't race the first.
@@ -675,20 +894,23 @@ const attachSearch = (input, onPick) =>
     }
     input.addEventListener("input", () =>
     {
-        close();
-        if (input.value.trim().length < 3) return;
+        // The last matches stay up until the new ones arrive, so the list doesn't flicker
+        if (input.value.trim().length < 3) return close();
+        clearTimeout(timer);
+        const request = ++latest;
         timer = setTimeout(async () =>
         {
-            const request = latest;
-            const places = await searchPlaces(input.value.trim()).catch(() => []);
+            const places = await searchPlaces(input.value.trim()).catch(() => null);
             if (request != latest) return;
+            list.hidden = false;
+            if (!places) return list.replaceChildren(make("li", {className: "hint", textContent: "Suggestions aren't loading. Type the full address instead."}));
             list.replaceChildren(...places.map(place => make("li", {}, make("button", {type: "button", onclick: () =>
             {
                 close();
                 onPick(place);
             }}, place.name, make("small", {textContent: place.detail})))));
             list.hidden = !places.length;
-        }, 400);
+        }, 250);
     });
     input.parentElement.addEventListener("keydown", event =>
     {
@@ -775,7 +997,6 @@ const useMyLocation = async () =>
     $("from").value = picked.from.name;
     here ??= new maplibregl.Marker({element: make("div", {className: "here", title: "You are here"})});
     here.setLngLat([picked.from.lon, picked.from.lat]).addTo(map);
-    map.easeTo({center: [picked.from.lon, picked.from.lat], zoom: 14, offset: [-coveredWidth() / 2, 0], duration: 0});
     return picked.from;
 }
 
@@ -845,6 +1066,7 @@ const findDrive = async (mode, signal) =>
     drive = {...route, mode};
     ideas = [];
     foundPlaces = new Map();
+    searchedSpots = new Map();
     category = null;
     $("stop").value = "";
     showDrive();
@@ -905,7 +1127,12 @@ const showMinutes = () =>
 $("minutes").addEventListener("input", showMinutes);
 showMinutes();
 
-$("locate").addEventListener("click", () => run("Finding you…", $("locate"), async () => {await useMyLocation();}));
+$("locate").addEventListener("click", () => run("Finding you…", $("locate"), async () =>
+{
+    // Only here, so planning from an empty start makes one move, straight to the route
+    const {lon, lat} = await useMyLocation();
+    map.flyTo({center: [lon, lat], zoom: 14, offset: [-coveredWidth() / 2, 0], easing: glide});
+}));
 
 // Lead with the maps app this device most likely uses
 if (/Android/.test(navigator.userAgent)) $("apple").hidden = true;

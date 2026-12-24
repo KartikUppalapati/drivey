@@ -141,24 +141,22 @@ const moveStop = (points, from, to) => points.toSpliced(from, 1).toSpliced(to, 0
 // How far off the route a suggestion can be, in meters
 const maxDetour = route => route.distance > 150000 ? 10000 : 3000;
 
-// The best place in each stretch of the route, then the next best anywhere, in driving order
+// Where a stretch has nothing that close, it's worth going further
+const farDetour = route => maxDetour(route) * 2.5;
+
+// The best place in each stretch of the route, then the next best in each, so no part takes over. In driving order.
 const pickSuggestions = (places, route, count = 12) =>
 {
     const samples = sampleLine(route.line, Math.max(100, route.distance / 2000));
     const ranked = places.map(place =>
     {
         const {away, along} = nearestOnLine(samples, place);
-        return {...place, along, away, score: away + place.rank * 150};
-    }).filter(place => place.away <= maxDetour(route)).sort((a, b) => a.score - b.score);
+        return {...place, along, away, isFar: away > maxDetour(route), score: away + place.rank * 150};
+    }).filter(place => place.away <= farDetour(route)).sort((a, b) => a.isFar - b.isFar || a.score - b.score);
 
-    const stretches = new Map();
-    for (const place of ranked)
-    {
-        const stretch = Math.min(count - 1, Math.floor(place.along / route.distance * count));
-        if (!stretches.has(stretch)) stretches.set(stretch, place);
-    }
-    const best = new Set(stretches.values());
-    return [...best, ...ranked.filter(place => !best.has(place))].slice(0, count).sort((a, b) => a.along - b.along);
+    const taken = Array(count).fill(0);
+    for (const place of ranked) place.round = taken[Math.min(count - 1, Math.floor(place.along / route.distance * count))]++;
+    return ranked.sort((a, b) => a.round - b.round || a.isFar - b.isFar || a.score - b.score).slice(0, count).sort((a, b) => a.along - b.along);
 }
 
 const coordinates = point => point.lat.toFixed(6) + "," + point.lon.toFixed(6);
@@ -178,4 +176,4 @@ const appleMapsUrl = points =>
 }
 
 // Node only, for the tests. A plain script and not a module, so index.html also works opened as a file.
-if (typeof module != "undefined") module.exports = {MAX_STOPS, distanceBetween, loopPoints, sampleLine, retracedShare, planLoop, insertStop, cheapestGap, moveStop, maxDetour, pickSuggestions, googleMapsUrl, appleMapsUrl};
+if (typeof module != "undefined") module.exports = {MAX_STOPS, distanceBetween, loopPoints, sampleLine, retracedShare, planLoop, insertStop, cheapestGap, moveStop, maxDetour, farDetour, pickSuggestions, googleMapsUrl, appleMapsUrl};

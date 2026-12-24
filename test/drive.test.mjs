@@ -102,6 +102,18 @@ test("suggestions are spread out, in driving order, near the route, and prefer h
     assert.deepEqual(pickSuggestions(places, route, 3).map(place => place.name).sort(), ["Famous", "Late", "Plain"]);
 });
 
+test("a stretch with nothing close goes further out, and extra picks don't pile up at one end", async () =>
+{
+    const route = await fakeRoute(20)([{lat: 37, lon: -122}, {lat: 39, lon: -122}]);
+    const city = Array.from({length: 10}, (_, i) => ({name: "City " + i, lat: 37.05 + i / 1000, lon: -122, rank: i}));
+    const places = [...city, {name: "Far", lat: 38.5, lon: -122.2, rank: 50}, {name: "Farther", lat: 38.6, lon: -122.25, rank: 60}];
+    assert.deepEqual(pickSuggestions(places, route, 2).map(place => place.name), ["City 0", "Far"]);
+    assert.deepEqual(pickSuggestions(places, route, 4).map(place => place.name).filter(name => !name.startsWith("City")), ["Far", "Farther"]);
+
+    // Close to the road wins over far from it
+    assert.deepEqual(pickSuggestions([...places, {name: "Close", lat: 38.7, lon: -122, rank: 400}], route, 2).map(place => place.name), ["City 0", "Close"]);
+});
+
 test("map links carry the start, end and every stop in order", () =>
 {
     const points = [start, {lat: 1, lon: 2}, {lat: 3, lon: 4}, start];

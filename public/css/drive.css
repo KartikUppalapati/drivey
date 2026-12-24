@@ -72,6 +72,7 @@ h1 { margin: 0 0 1.25rem; font-size: 1.375rem; font-weight: 700; line-height: 1.
 .matches { padding: .25rem 0; }
 .matches button { display: block; width: 100%; padding: .5rem 1rem; border-radius: 8px; text-align: left; }
 .matches button:hover { background: var(--soft); }
+.matches .hint { padding: .5rem 1rem; color: var(--muted); }
 .matches small { display: block; color: var(--muted); font-size: .8125rem; }
 
 .slider { display: flex; align-items: center; gap: 1rem; height: 3rem; padding: 0 1rem; border-radius: var(--radius); background: var(--soft); }
@@ -138,14 +139,23 @@ h2:focus { outline: none; }
 }
 
 /* Stops */
-.categories { display: flex; flex-wrap: wrap; gap: .375rem; }
-.categories button { min-height: 2.25rem; padding: 0 .875rem; border-radius: 1.125rem; background: var(--soft); font-size: .875rem; font-weight: 500; }
+/* One line that scrolls sideways, out to the edges of the panel. The padding leaves room for the focus ring. */
+.categories { display: flex; gap: .375rem; margin: -.25rem -1.25rem; padding: .25rem 1.25rem; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.categories::-webkit-scrollbar { display: none; }
+.categories button { flex: none; min-height: 2.25rem; padding: 0 .875rem; border-radius: 1.125rem; background: var(--soft); font-size: .875rem; font-weight: 500; }
 .categories button:hover { background: var(--soft-hover); }
 .categories button[aria-pressed="true"] { background: var(--text); color: #fff; }
 .suggestions li { display: grid; align-items: center; min-height: 2.75rem; }
 .suggestions button { display: grid; grid-template-columns: 1fr auto 1.25rem; align-items: center; column-gap: .625rem; width: 100%; min-height: 2.75rem; text-align: left; }
-.suggestions .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.suggestions small { color: var(--muted); font-size: .8125rem; }
+.suggestions button { padding: .375rem 0; }
+.suggestions li { position: relative; }
+.suggestions li.active::before { content: ""; position: absolute; inset: 0 -.625rem; z-index: -1; border-radius: 10px; background: var(--soft); }
+.suggestions { position: relative; z-index: 0; }
+.suggestions .name, .suggestions small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestions small { display: block; color: var(--muted); font-size: .8125rem; }
+.suggestions .more { display: grid; grid-template-columns: auto; place-content: center; color: var(--muted); font-weight: 500; }
+.suggestions .more:hover { color: var(--text); }
+.suggestions .more .blank { width: auto; color: transparent; }
 .check { text-align: center; font-size: 1.25rem; line-height: 1; }
 [aria-pressed="true"] > .check { color: var(--pink); font-size: 1rem; font-weight: 700; }
 
@@ -187,9 +197,25 @@ li:nth-child(even) > .blank { width: 45%; }
 /* Map */
 .pin { width: 12px; height: 12px; border: 2px solid #fff; border-radius: 50%; background: var(--pink); box-sizing: content-box; }
 .pin.stop { box-sizing: border-box; width: 1.625rem; height: 1.625rem; font-size: .75rem; }
-.pin.idea { width: 10px; height: 10px; border: 2px solid #fff; background: var(--text); }
+.pin.idea { z-index: 1; touch-action: manipulation; width: 10px; height: 10px; border: 2px solid #fff; background: var(--text); }
 .pin.idea::before { content: ""; position: absolute; inset: -14px; }
-.pin.idea:is(:hover, .active) { z-index: 2; background: var(--pink); outline: 4px solid rgb(227 18 125 / .25); outline-offset: 0; }
+.pin.idea:is(:hover, .active) { z-index: 2; width: 16px; height: 16px; background: var(--pink); }
+.pin:is(.idea:hover, .active) { z-index: 2; outline: 6px solid rgb(227 18 125 / .25); outline-offset: 0; }
+
+/* What a dot is. It never catches the mouse, or it would take the hover from the dot. */
+.card { z-index: 3; pointer-events: none; }
+.card .maplibregl-popup-content { width: 16rem; padding: .75rem 1rem; border-radius: var(--radius); box-shadow: 0 4px 20px rgb(0 0 0 / .16); font: 400 .875rem/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; pointer-events: none; }
+.card img { display: block; width: calc(100% + 2rem); height: 7.5rem; margin: -.75rem -1rem .625rem; border-radius: var(--radius) var(--radius) 0 0; background: var(--soft); object-fit: cover; }
+.card strong { display: block; font-size: .9375rem; font-weight: 600; }
+.card small { display: block; color: var(--muted); font-size: .8125rem; }
+.card p { display: -webkit-box; margin: .375rem 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+
+/* A phone's map is too short for the whole card */
+@media (max-width: 799.98px) {
+    .card img { display: none; }
+    .card p { -webkit-line-clamp: 2; }
+    .card strong, .card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .here { z-index: 1; width: 14px; height: 14px; border: 3px solid #fff; border-radius: 50%; background: #1a73e8; box-shadow: 0 0 0 1px rgb(0 0 0 / .15), 0 0 0 10px rgb(26 115 232 / .2); box-sizing: content-box; }
 
 /* On a wide window the map fills it, and the panel is a card on the right, up to half as tall */
