@@ -6,13 +6,6 @@ const path = require('path');
 const express = require('express');
 let initalPath = path.join(__dirname, "public");
 
-// Check env vars (only the ones this file uses)
-const missingEnvVars = ["POSTGRES_URL"].filter(name => !process.env[name]);
-if (missingEnvVars.length > 0)
-{
-    throw new Error("Missing Environment Variable: " + missingEnvVars.join(", "));
-}
-
 // App stuff
 const app = express();
 app.use(express.json());
@@ -22,8 +15,8 @@ app.use(express.urlencoded({extended: false}));
 // Jobs and the server only start when run with node, not when a test requires this file
 const runningServer = require.main === module;
 
-// Postgres setup
-const con = new pg.Pool(
+// Postgres setup (optional for now, con is null without POSTGRES_URL)
+const con = !process.env.POSTGRES_URL ? null : new pg.Pool(
 {
     max: 20,
     idleTimeoutMillis: 30000,
@@ -32,7 +25,7 @@ const con = new pg.Pool(
 });
 
 // The database closing an idle connection is normal (with no listener node treats it as a crash)
-con.on("error", errorWithPool =>
+con?.on("error", errorWithPool =>
 {
     console.log(errorWithPool.message);
 });
@@ -64,7 +57,7 @@ if (runningServer)
 }
 
 // Check database
-if (runningServer) con.connect((err, connection) =>
+if (runningServer) con?.connect((err, connection) =>
 {
     if (err)
     {

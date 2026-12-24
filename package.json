@@ -4,7 +4,8 @@
     "description": "Bare Express server template",
     "main": "server.js",
     "scripts": {
-        "start": "node server.js"
+        "start": "node server.js",
+        "test": "node --test \"test/*.test.mjs\""
     },
     "license": "MIT",
     "dependencies": {
