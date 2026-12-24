@@ -299,8 +299,16 @@ const withArticles = async places =>
 
 const map = new maplibregl.Map({container: "map", style: STYLE_URL, center: [-98, 39], zoom: 3, attributionControl: {compact: true}});
 
-// OpenStreetMap's license needs a credit on the map, so it folds into the (i) button instead of going away
-map.once("movestart", () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"));
+// OpenStreetMap's license needs a credit on the map, so it folds into the (i) button instead of going away.
+// The map opens it once its data is in, and it folds a second after that.
+const credit = document.querySelector(".maplibregl-ctrl-attrib");
+new MutationObserver((changes, observer) =>
+{
+    if (!credit.classList.contains("maplibregl-compact-show")) return;
+    observer.disconnect();
+    setTimeout(() => credit.classList.remove("maplibregl-compact-show"), 1000);
+}).observe(credit, {attributeFilter: ["class"]});
+
 // Not "load", which also waits for every tile, so a slow tile would hold back the route
 const mapReady = new Promise(resolve => map.once("style.load", resolve));
 let pins = [];
