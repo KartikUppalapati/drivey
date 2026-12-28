@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -9.5 88 88">
+  <rect x="-12" y="-9.5" width="88" height="88" fill="#fff"/>
+  <!-- Cartoon car facing right: thick outline, one body shape, two windows, lights and wheels -->
+  <g stroke="#4a0f33" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M8 29 L12 28 L18 17 Q20 13.5 24 13.5 H37 Q40.5 13.5 43 16.5 L51 27.5 Q61 29 61 37 V43 Q61 47.5 56.5 47.5 H7.5 Q3 47.5 3 43 V35 Q3 30 8 29 Z" fill="#e3127d"/>
+    <path d="M18.5 28 L22.5 20.5 Q23.2 19 25 19 H29 V28 Z" fill="#bee8ff" stroke-width="2.5"/>
+    <path d="M34 19 H36.5 Q38.2 19 39.3 20.5 L44.5 28 H34 Z" fill="#bee8ff" stroke-width="2.5"/>
+    <circle cx="17" cy="47.5" r="7" fill="#fff"/>
+    <circle cx="47" cy="47.5" r="7" fill="#fff"/>
+  </g>
+  <circle cx="17" cy="47.5" r="2.2" fill="#4a0f33"/>
+  <circle cx="47" cy="47.5" r="2.2" fill="#4a0f33"/>
+  <path d="M57 35.5 V38.5" stroke="#ffd23d" stroke-width="4" stroke-linecap="round"/>
+  <path d="M7 35.5 V38.5" stroke="#ff8a5b" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Shine -->
+  <path d="M14 34 H30" stroke="#ff8cc6" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

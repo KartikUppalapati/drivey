@@ -17,7 +17,7 @@ Don't create branches, and don't commit or push until I say to commit. When I sa
 - `public/index.html`, `public/css/drive.css`: the planner page and its styles.
 - `public/js/app.js`: the page's behavior and the calls to the map services, with their addresses at the top.
 - `public/js/drive.js`: route planning and the maps links. Keep page and network code out of it.
-- `public/images/favicon.png`: the pixel car, on pure white (`#ffffff`).
+- `public/images/favicon.svg`: the cartoon car, on pure white (`#ffffff`). `images/favicon.png` and `favicon.ico` are the same picture for browsers without SVG icons and the iPhone home screen: make them again if the car changes.
 - `public/plugins/`, and the other files in `public/css/` and `public/js/`: libraries and theme files from the original template.
 
 ## Gotchas
